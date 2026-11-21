@@ -1,19 +1,22 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
 import { useState, type ReactNode } from 'react';
-import { CheckCircle2, ExternalLink, FileBox, FileImage, FileJson, FileSpreadsheet, FileText, LockKeyhole, Presentation, Sheet, Table, Video } from 'lucide-react';
+import { CheckCircle2, ExternalLink, FileBox, FileImage, FileJson, FileSpreadsheet, FileText, Globe, LayoutTemplate, LockKeyhole, Presentation, Sheet, Table, Video } from 'lucide-react';
 import { exportPptx } from '../export/presentation';
 import { exportCsv, exportPdf, exportPng, exportProject, exportWorkbook, download, safeFileName, type ExportContext } from '../export/reportExports';
 import { MIN_PASSCODE } from '../export/protectedFile';
 import { filterSummary, pageConstraints, slicerText, useStore } from '../state/store';
 import { Modal } from './common';
 
-type Kind = 'excel' | 'sheets' | 'pdf' | 'pptx' | 'png' | 'csv' | 'project' | 'protected';
+type Kind = 'excel' | 'sheets' | 'pdf' | 'pptx' | 'html' | 'poster' | 'posterPdf' | 'png' | 'csv' | 'project' | 'protected';
 
 const OPTIONS: { id: Kind; icon: ReactNode; name: string; text: string; tag?: string }[] = [
   { id: 'excel', icon: <FileSpreadsheet size={22} />, name: 'Excel workbook', text: 'Summary, charts, tables with live totals, full data, and every correction.', tag: '.xlsx' },
   { id: 'sheets', icon: <Sheet size={22} />, name: 'Google Sheets', text: 'A workbook prepared to open in Google Sheets with formulas intact.', tag: '.xlsx' },
   { id: 'pdf', icon: <FileText size={22} />, name: 'PDF report', text: 'Key figures, findings, and charts, ready to print or email.', tag: '.pdf' },
   { id: 'pptx', icon: <Presentation size={22} />, name: 'PowerPoint', text: 'Animated slides that explain each chart, with detailed speaker notes.', tag: '.pptx' },
+  { id: 'html', icon: <Globe size={22} />, name: 'Interactive presentation', text: 'One web page that opens in any browser, even offline: animated slides, charts with tooltips, a filter, autoplay, voice, and captions.', tag: '.html' },
+  { id: 'poster', icon: <LayoutTemplate size={22} />, name: 'One-page infographic', text: 'A poster with the headline, key figures, main chart, findings, and actions.', tag: '.png' },
+  { id: 'posterPdf', icon: <LayoutTemplate size={22} />, name: 'One-page infographic (PDF)', text: 'The same poster as an A4 page, ready to print or email.', tag: '.pdf' },
   { id: 'png', icon: <FileImage size={22} />, name: 'Image of this page', text: 'All charts on the current page in one picture.', tag: '.png' },
   { id: 'csv', icon: <Table size={22} />, name: 'CSV data', text: 'The corrected rows, with the current filters applied.', tag: '.csv' },
   { id: 'project', icon: <FileJson size={22} />, name: 'Report project', text: 'Save everything to reopen on another device.', tag: '.json' },
@@ -64,6 +67,8 @@ export default function ExportDialog({ onClose, onVideo }: { onClose: () => void
       if (kind === 'excel' || kind === 'sheets') await exportWorkbook(ctx, kind, setBusy);
       else if (kind === 'pdf') await exportPdf(ctx, setBusy);
       else if (kind === 'pptx') await exportPptx(ctx, setBusy);
+      else if (kind === 'html') await (await import('../export/htmlDeck')).exportHtmlDeck(ctx, setBusy);
+      else if (kind === 'poster' || kind === 'posterPdf') await (await import('../export/infographic')).exportInfographic(ctx, kind === 'poster' ? 'png' : 'pdf', setBusy);
       else if (kind === 'png') await exportPng(ctx, s.report!.pages.find((p) => p.id === s.pageId)?.visuals ?? [], setBusy);
       else if (kind === 'csv') exportCsv(ctx);
       else exportProject(ctx, s.raws, { combine: s.combine, locale: s.locale, steps: s.steps, disabledFindings: s.disabled });

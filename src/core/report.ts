@@ -25,6 +25,8 @@ export interface Visual {
   /** Show only the leading groups, without an Other bar. */
   hideOther?: boolean;
   forecast?: boolean;
+  /** Labels on a trend that point out the peak, the low, and the biggest drop or rise. On unless turned off. */
+  callouts?: boolean;
   /** Current drill position */
   drillLevel?: number;
   drillPath?: { field: FieldRef; value: Cell; label: string }[];

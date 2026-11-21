@@ -1,11 +1,12 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
 import { useRef, type ReactNode } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Bold, Circle, Copy, Heading1, Heading2, ImagePlus, Minus, PieChart, RotateCcw, Square, Trash2, Type, Upload } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, Circle, Copy, Heading1, Heading2, ImagePlus, Minus, Palette, PieChart, RotateCcw, Square, Trash2, Type, Upload } from 'lucide-react';
 import {
   backgroundLayers, BACKGROUNDS, CARD_STYLES, cleanDesign, CORNERS, DEFAULT_DESIGN, ELEMENT_SIZE, FONTS, resolveDesign, safeColor, TEMPLATES, THEMES, type PageElement, type ReportDesign,
 } from '../core/design';
 import { ICON_CHOICES, iconFor } from '../core/fieldIcons';
 import { newId, pickPlan } from '../core/insights';
+import { logoColors } from '../core/presenting';
 import { useStore } from '../state/store';
 import { useDarkMode } from './common';
 import { FieldIcon } from './FieldIcon';
@@ -85,6 +86,24 @@ export function DesignPanel() {
   const picture = async (f: File, maxSide: number, keep: boolean, use: (url: string) => void) => {
     try { use(await readImageFile(f, maxSide, keep)); } catch (e) { toast('error', (e as Error).message); }
   };
+  /** Reads the logo's main colors and uses them for the report color and the charts. */
+  const useLogoColors = async () => {
+    if (!design.logo) return;
+    try {
+      const img = new Image();
+      img.src = design.logo;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = 96; c.height = Math.max(1, Math.round((96 * img.height) / img.width));
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0, c.width, c.height);
+      const colors = logoColors(g.getImageData(0, 0, c.width, c.height).data);
+      if (!colors.length) { toast('info', 'The logo has no strong colors to use. Pick a color below instead.'); return; }
+      const fill = ['#d9541e', '#0f8a6d', '#b7791f', '#c0357a', '#6d3fc4', '#2563c9'].filter((x) => !colors.includes(x));
+      update({ accent: colors[0], series: [...colors, ...fill].slice(0, 6) });
+      toast('success', `Using ${colors.length} ${colors.length === 1 ? 'color' : 'colors'} from your logo.`);
+    } catch { toast('error', 'The logo colors could not be read.'); }
+  };
   const { groups, dims } = pickPlan(engine);
   const firstGroup = groups.sex ?? groups.location[0] ?? dims[0] ?? engine.table.columns.find((c) => c.type === 'category')?.name;
 
@@ -141,7 +160,7 @@ export function DesignPanel() {
       </Section>
       <Section title="Colors">
         <div className="swatches" role="radiogroup" aria-label="Report colors">
-          {THEMES.map((t) => <button key={t.id} role="radio" aria-checked={design.theme === t.id && !design.accent} aria-label={t.name} title={t.name} className={design.theme === t.id && !design.accent ? 'on' : ''} style={{ background: t.accent }} onClick={() => update({ theme: t.id, accent: undefined })} />)}
+          {THEMES.map((t) => <button key={t.id} role="radio" aria-checked={design.theme === t.id && !design.accent} aria-label={t.name} title={t.name} className={design.theme === t.id && !design.accent ? 'on' : ''} style={{ background: t.accent }} onClick={() => update({ theme: t.id, accent: undefined, series: undefined })} />)}
         </div>
         <label className="design-color">Custom color <input type="color" aria-label="Custom report color" value={design.accent ?? THEMES.find((t) => t.id === design.theme)!.accent} onChange={(e) => update({ accent: e.target.value }, false)} /></label>
         <label className="field compact">Chart colors <select aria-label="Chart colors" value={`${palette}${patterns ? '+p' : ''}`} onChange={(e) => { const [p, q] = e.target.value.split('+'); setPalette(p as 'standard' | 'bright'); setPatterns(q === 'p'); }}>
@@ -172,9 +191,10 @@ export function DesignPanel() {
           <Upload_ label="Add logo" onFile={(f) => void picture(f, 360, true, (logo) => update({ logo }))} />
           {design.logo && <button className="btn sm" onClick={() => update({ logo: undefined })}>Remove logo</button>}
         </div>
+        {design.logo && <div className="row-wrap"><button className="btn sm" onClick={() => void useLogoColors()}><Palette size={13} /> Use logo colors</button>{design.series && <><span className="logo-swatches" aria-label="Logo colors">{design.series.map((c) => <i key={c} style={{ background: c }} />)}</span><button className="link" onClick={() => update({ series: undefined, accent: undefined })}>Undo</button></>}</div>}
         <div className="row-wrap"><button className="btn sm" onClick={saveBrand}>Save my brand</button><button className="btn sm" onClick={useBrand}>Use my brand</button></div>
       </Section>
-      <button className="btn sm design-reset" onClick={() => update({ ...DEFAULT_DESIGN, accent: undefined, backgroundImage: undefined })}><RotateCcw size={13} /> Reset the design</button>
+      <button className="btn sm design-reset" onClick={() => update({ ...DEFAULT_DESIGN, accent: undefined, backgroundImage: undefined, series: undefined })}><RotateCcw size={13} /> Reset the design</button>
     </div>
   );
 }

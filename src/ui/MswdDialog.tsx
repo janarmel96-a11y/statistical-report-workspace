@@ -1,6 +1,6 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, BrainCircuit, CheckCircle2, FileSpreadsheet, Info, Plus, Trash2, XCircle } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowRight, BrainCircuit, CheckCircle2, FileSpreadsheet, Info, MonitorPlay, Plus, Trash2, XCircle } from 'lucide-react';
 import {
   checkReport, CLASSES, compareWithSheet, computeReport, detectColumns, FIELD_LABELS, lineValues, missingRequired, overallLabel,
   PATIENT_TYPES, planEntryCleanup, prepare, withMerges, workerChecks, workerNames, type MswdCheck, type MswdColumns, type MswdField,
@@ -14,6 +14,13 @@ import { KeyTiles } from './AnalystPanel';
 import { forecastOption, rankedBarsOption, stackedShareOption } from './analystChart';
 import { Modal } from './common';
 import { EChart } from './EChart';
+
+const MswdDeckView = lazy(() => import('./MswdDeck'));
+
+/** The organization name saved with "Save my brand", shown on the briefing's title slide. */
+function savedOrganization(): string | undefined {
+  try { const b = JSON.parse(localStorage.getItem('srw-brand') ?? '{}') as { organization?: unknown }; return typeof b.organization === 'string' ? b.organization : undefined; } catch { return undefined; }
+}
 
 /** One added file, its tables, and the cell layout of an MSWD PERFORMANCE sheet when the file has one. */
 interface Item { key: string; fileName: string; tables: RawTable[]; grid?: RawCell[][] }
@@ -58,6 +65,7 @@ export default function MswdDialog({ onClose, initial }: { onClose: () => void; 
   const [useOverride, setUseOverride] = useState<Record<string, boolean>>({});
   const [colOverride, setColOverride] = useState<MswdColumns>({});
   const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [briefing, setBriefing] = useState(false);
   const [merges, setMerges] = useState<Map<string, string>>(new Map());
   const [department, setDepartment] = useState('MALASAKIT CENTER');
   const [monthSheets, setMonthSheets] = useState(true);
@@ -156,6 +164,7 @@ export default function MswdDialog({ onClose, initial }: { onClose: () => void; 
 
   return (
     <Modal wide title="MSWD performance report" onClose={onClose} footer={result ? <>
+      <button className="btn" disabled={Boolean(busy)} onClick={() => setBriefing(true)} title="A narrated, animated briefing of the latest month"><MonitorPlay size={15} /> Present briefing</button>
       <button className="btn" disabled={Boolean(busy)} onClick={openWorkspace}>Open in workspace <ArrowRight size={15} /></button>
       <button className="btn primary" disabled={Boolean(busy)} onClick={() => void download()}><FileSpreadsheet size={15} /> Download Excel report</button>
     </> : undefined}>
@@ -375,6 +384,7 @@ export default function MswdDialog({ onClose, initial }: { onClose: () => void; 
         {error && <p className="notice bad">{error}</p>}
         {done && <p className="notice good"><CheckCircle2 size={16} /> {done}</p>}
       </div>
+      {briefing && result && <Suspense fallback={null}><MswdDeckView report={result.report} brief={brief} organization={savedOrganization()} onClose={() => setBriefing(false)} /></Suspense>}
     </Modal>
   );
 }

@@ -62,13 +62,15 @@ export function guideSteps(input: GuideInput): GuideStep[] {
     { id: 'add-filter', targets: ['slicer', 'add-filter'], title: 'Filter the whole report', why: 'Open a filter such as a region or month and pick values. Every chart updates at once.' },
     { id: 'assistant-tab', targets: ['assistant-tab'], reveal: 'assistant', title: 'Ask the assistant a question', why: 'Try "What should I improve?" or "Show the top 5". Answers come from this report only.' },
     { id: 'add-page', targets: ['add-page'], title: 'Add a page from a template', why: 'Ready-made pages for trends, comparisons, and data quality.' },
-    { id: 'design', targets: ['design'], title: 'Change the colors and fonts', why: 'Pick a theme or add your logo.' },
+    { id: 'design', targets: ['design'], title: 'Change the colors and fonts', why: 'Pick a theme, or add your logo and use its colors.' },
+    { id: 'play-time', targets: ['play-time'], title: 'Play a chart over time', why: 'Watch the bars race or the line grow, one period at a time.' },
+    { id: 'what-if', targets: ['what-if'], title: 'Try a what-if', why: 'Raise or lower a number and watch every chart change. Nothing is saved.' },
   ];
   if (review) steps.push({ id: 'data', targets: ['data'], title: `Review ${issues}`, why: 'These could not be corrected safely without your decision.' });
   steps.push(
-    { id: 'present', targets: ['present'], title: 'Present it as an animated slideshow', why: 'Full screen slides with a summary, key figures, and a forecast. Press Play and turn on the voice to hear it narrated.' },
+    { id: 'present', targets: ['present'], title: 'Present it as an animated slideshow', why: 'Full screen slides that play the data over time. Turn on the voice and captions, press Q to answer a question on screen, and open the presenter view for your notes.' },
     { id: 'video', targets: ['video'], title: 'Turn the report into a video', why: 'A narrated video with captions that you can download and share.' },
-    { id: 'download', targets: ['download'], title: 'Download the report', why: 'Excel, PDF, PowerPoint, PNG, or CSV, with the charts and corrections included.' },
+    { id: 'download', targets: ['download'], title: 'Download the report', why: 'Excel, PDF, PowerPoint, an interactive web presentation, or a one-page infographic.' },
   );
   if (sample) steps.push({ id: `next-${sampleGuideId(sample)}`, targets: ['home'], idOnly: true, title: `Next, try the ${sample.name} sample`, why: levelText(sample) });
   return steps;

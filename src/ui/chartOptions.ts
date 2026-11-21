@@ -2,6 +2,7 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import { Engine, lastPeriodIncomplete } from '../core/engine';
 import { escapeHtml, formatNumber, formatPct } from '../core/format';
+import { chartCallouts } from '../core/timeline';
 import {
   activeField, OTHER, queryBox, queryCategories, queryForecast, queryHeatmap, queryHistogram, queryScatter, queryVariance,
   tooltipStats, visualConstraints, type CategoryResult, type Selection, type Visual,
@@ -154,6 +155,31 @@ function barLike(en: Engine, v: Visual, cs: Constraint[], t: VizTheme, sel: Sele
     series.push({ type: 'bar', name: 'Selection', z: 2, barGap: '-100%', barMaxWidth: 28, data: keys.map((k) => map.get(k) ?? null), itemStyle: { color: t.series[0], borderRadius: horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0] } });
   }
 
+  // Callouts point out the story on a trend: the peak, the low, and the biggest drop or rise.
+  let callouts = false;
+  if (v.callouts !== false && r.chronological && !multi && !horizontal && !stacked && !highlight && r.series[0]) {
+    const incomplete = Boolean(field.part && lastPeriodIncomplete(en.numbers(field.col, en.rows(cs)), field.part));
+    const marks = chartCallouts(r.series[0].data, labels, (x) => formatNumber(x, { ...fmt, compact: true }), { skipLast: incomplete });
+    if (marks.length) {
+      callouts = true;
+      const tone = (k: string) => (k === 'low' || k === 'drop' ? t.down : k === 'peak' ? t.series[0] : t.up);
+      series[0] = {
+        ...series[0],
+        markPoint: {
+          silent: true, symbol: 'circle', symbolSize: 9, animationDelay: 500, animationDuration: 500,
+          data: marks.map((m) => ({
+            name: m.label, coord: [m.index, r.series[0].data[m.index]],
+            itemStyle: { color: t.surface, borderColor: tone(m.kind), borderWidth: 2.5 },
+            label: {
+              show: true, formatter: '{b}', position: m.kind === 'low' || m.kind === 'drop' ? 'bottom' : 'top', distance: 9,
+              color: t.ink, fontSize: 11, fontWeight: 600, backgroundColor: t.surface, borderColor: tone(m.kind), borderWidth: 1, borderRadius: 6, padding: [3, 6],
+            },
+          })),
+        },
+      };
+    }
+  }
+
   let finalLabels = labels;
   if (v.forecast && v.type === 'line' && !v.legend) {
     const fc = queryForecast(en, r);
@@ -163,7 +189,10 @@ function barLike(en: Engine, v: Visual, cs: Constraint[], t: VizTheme, sel: Sele
       const last = r.series[0].data[labels.length - 1];
       const color = t.series[0];
       series.push(
-        { type: 'line', name: 'Forecast', data: [...pad.slice(1), last, ...fc.fc.values], showSymbol: false, lineStyle: { width: 2, type: 'dashed', color }, itemStyle: { color } },
+        {
+          type: 'line', name: 'Forecast', data: [...pad.slice(1), last, ...fc.fc.values], showSymbol: false, lineStyle: { width: 2, type: 'dashed', color }, itemStyle: { color },
+          markLine: { silent: true, symbol: 'none', animationDelay: 600, lineStyle: { type: 'dotted', color: t.muted, width: 1.5 }, label: { formatter: 'Forecast', position: 'insideEndTop', color: t.muted, fontSize: 11 }, data: [{ xAxis: labels.length - 1 }] },
+        },
         { type: 'line', name: 'Band low', data: [...pad, ...fc.fc.low], stack: 'band', showSymbol: false, lineStyle: { opacity: 0 }, silent: true, tooltip: { show: false } },
         { type: 'line', name: '95% range', data: [...pad, ...fc.fc.high.map((h, i) => h - fc.fc.low[i])], stack: 'band', showSymbol: false, lineStyle: { opacity: 0 }, areaStyle: { color, opacity: 0.14 }, silent: true, tooltip: { show: false } },
       );
@@ -177,7 +206,7 @@ function barLike(en: Engine, v: Visual, cs: Constraint[], t: VizTheme, sel: Sele
 
   const option: EChartsCoreOption = {
     animationDuration: 220, animationDurationUpdate: 220,
-    grid: { left: 8, right: 16, top: multi ? 34 : 12, bottom: 4, containLabel: true },
+    grid: { left: 8, right: 16, top: multi ? 34 : callouts ? 30 : 12, bottom: callouts ? 20 : 4, containLabel: true },
     legend: legendOf(r.series.map((s) => s.name), t),
     xAxis: horizontal ? valAxis : catAxis,
     yAxis: horizontal ? catAxis : valAxis,

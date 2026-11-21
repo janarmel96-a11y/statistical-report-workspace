@@ -14,6 +14,8 @@ export interface ReportDesign {
   logo?: string;
   organization?: string;
   animate?: boolean;
+  /** Chart colors taken from the logo, most used first. */
+  series?: string[];
 }
 
 export type ElementKind = 'text' | 'shape' | 'icon' | 'image' | 'breakdown';
@@ -91,6 +93,7 @@ export function cleanDesign(raw?: Partial<ReportDesign> | null): ReportDesign {
     card: known(CARD_STYLES, d.card, DEFAULT_DESIGN.card), font: known(FONTS, d.font, DEFAULT_DESIGN.font), corners: known(CORNERS, d.corners, DEFAULT_DESIGN.corners),
     accent: safeColor(d.accent), backgroundImage: safeImage(d.backgroundImage), logo: safeImage(d.logo),
     organization: typeof d.organization === 'string' ? d.organization.slice(0, 80) : undefined, animate: d.animate !== false,
+    series: Array.isArray(d.series) && d.series.length >= 2 ? d.series.map(safeColor).filter((c): c is string => Boolean(c)).slice(0, 8) : undefined,
   };
 }
 
@@ -145,9 +148,11 @@ export function resolveDesign(raw: Partial<ReportDesign> | null | undefined, dar
   const page = dark ? theme.pageDark : theme.page;
   const art = backgroundLayers(design.background, accent);
   const photo = design.backgroundImage;
+  // Logo colors are darkened or lightened only as far as needed to stand out on the page.
+  const brandSeries = design.series && design.series.length >= 2 ? design.series.map((c) => legibleAccent(c, surface, 3)) : null;
   return {
     design,
-    series: dark || design.accent ? (design.accent && !dark ? [accent, ...(theme.series ?? ['#d9541e', '#0f8a6d', '#b7791f', '#c0357a', '#6d3fc4']).filter((c) => c !== accent).slice(1)] : null) : theme.series,
+    series: brandSeries ?? (dark || design.accent ? (design.accent && !dark ? [accent, ...(theme.series ?? ['#d9541e', '#0f8a6d', '#b7791f', '#c0357a', '#6d3fc4']).filter((c) => c !== accent).slice(1)] : null) : theme.series),
     className: `look-${design.card}${design.animate ? ' animate' : ''}`,
     vars: {
       '--accent': accent, '--accent-hover': mix(accent, dark ? 255 : 0, 0.14), '--accent-soft': `color-mix(in srgb, ${accent} 14%, ${surface})`,

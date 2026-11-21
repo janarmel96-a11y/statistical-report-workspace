@@ -1,6 +1,6 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
-import { memo, useMemo, useState } from 'react';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Calculator, ChevronRight, CornerLeftUp, Download, Minus, MoreHorizontal, Table2, Trash2, Copy } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, AudioLines, Calculator, ChevronRight, CornerLeftUp, Download, MessageSquareQuote, Minus, MoreHorizontal, PlayCircle, Table2, Trash2, Copy } from 'lucide-react';
 import { formatCell, formatNumber, formatPct } from '../core/format';
 import { resolveDesign } from '../core/design';
 import { generateInsights, newId, type Insight } from '../core/insights';
@@ -13,6 +13,8 @@ import { CountUp } from './CountUp';
 import { EChart, type ChartEvent } from './EChart';
 import { FieldIcon } from './FieldIcon';
 import { IconBreakdown } from './PageElements';
+import { playTrend } from './sonify';
+import { timeSpec, TimePlayerDialog, type TimeSpec } from './TimePlayer';
 
 export interface DrillTarget { field: FieldRef; key: Cell; label: string; constraints: Constraint[]; title: string }
 
@@ -117,6 +119,9 @@ export const VisualCard = memo(function VisualCard({ visual: v, onDrillThrough }
   const dark = useDarkMode();
   const [tableView, setTableView] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; key: Cell; label: string } | null>(null);
+  const [playback, setPlayback] = useState<TimeSpec | null>(null);
+  const stopSound = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopSound.current?.(), []);
 
   const pageCs = useMemo(() => pageConstraints(slicers, selection, v.id, interaction), [slicers, selection, v.id, interaction]);
   const cs = useMemo(() => visualConstraints(v, pageCs), [v, pageCs]);
@@ -129,6 +134,20 @@ export const VisualCard = memo(function VisualCard({ visual: v, onDrillThrough }
 
   const field = activeField(v);
   const level = v.drillLevel ?? 0;
+  const fieldType = field ? engine.column(field.col)?.type : undefined;
+  const overTime = isChart && fieldType === 'date' && Boolean(field?.part) && ['line', 'area', 'column', 'bar', 'stacked'].includes(v.type);
+  const canPlay = isChart && Boolean(v.values[0]) && !v.legend && !v.multiples && (overTime || (Boolean(engine.firstDateColumn) && fieldType === 'category' && ['column', 'bar', 'donut', 'treemap', 'pareto'].includes(v.type)));
+  const play = () => {
+    const spec = timeSpec(engine, v, pageCs);
+    if (spec) setPlayback(spec); else toast('info', 'There are not enough periods to play this chart over time.');
+  };
+  const hear = () => {
+    if (!field || !v.values[0]) return;
+    stopSound.current?.();
+    const r = queryCategories(engine, field, [v.values[0]], cs);
+    stopSound.current = playTrend(r.series[0]?.data ?? []);
+    toast('info', `Playing ${v.title} as sound: a low note is a low value and a high note is a high value.`);
+  };
   const canDown = isChart && level < v.axis.length - 1;
   const canUp = isChart && (level > 0 || Boolean(v.drillPath?.length));
 
@@ -182,6 +201,7 @@ export const VisualCard = memo(function VisualCard({ visual: v, onDrillThrough }
           {isChart && !!v.drillPath?.length && <nav className="crumbs" aria-label="Drill path">{v.drillPath.map((d, i) => <span key={i}><ChevronRight size={11} />{d.label}</span>)}</nav>}
         </div>
         <div className="card-tools">
+          {canPlay && <button className="icon-btn sm" data-guide="play-time" aria-label="Play over time" title="Play over time" onClick={play}><PlayCircle size={14} /></button>}
           {isChart && v.axis.length > 1 && <>
             <button className="icon-btn sm" aria-label="Drill up" title="Drill up" disabled={!canUp} onClick={drillUp}><ArrowUp size={14} /></button>
             <button className="icon-btn sm" aria-label="Next level" title={canDown ? `Show ${v.axis[level + 1]?.part ?? v.axis[level + 1]?.col}` : 'Lowest level'} disabled={!canDown} onClick={() => drillDown()}><ArrowDown size={14} /></button>
@@ -189,6 +209,8 @@ export const VisualCard = memo(function VisualCard({ visual: v, onDrillThrough }
           {v.type !== 'insights' && v.type !== 'table' && <button className={`icon-btn sm ${tableView ? 'active' : ''}`} aria-pressed={tableView} aria-label="Show as table" title="Show as table" onClick={() => setTableView(!tableView)}><Table2 size={14} /></button>}
           <Popover label="More options" align="right" button={() => <button className="icon-btn sm" aria-label="More options" title="More options"><MoreHorizontal size={15} /></button>}>
             {(close) => <>
+              {overTime && <button onClick={() => { close(); hear(); }}><AudioLines size={14} /> Hear the trend</button>}
+              {overTime && <button onClick={() => { close(); mutate(v.id, (x) => ({ ...x, callouts: x.callouts === false })); }}><MessageSquareQuote size={14} /> {v.callouts === false ? 'Show callouts' : 'Hide callouts'}</button>}
               {isChart && <button onClick={() => { close(); void import('../export/reportExports').then((m) => m.exportPng({ report, engine, table: engine.table, findings: [], constraints: pageCs, filterText: '', palette }, [v], () => {})).catch((e) => toast('error', (e as Error).message)); }}><Download size={14} /> Download image</button>}
               <button onClick={() => { close(); mutatePage((p) => { const id = newId(); const pos = p.layout.find((l) => l.i === v.id)!; return { ...p, visuals: [...p.visuals, { ...v, id, title: `${v.title} copy` }], layout: [...p.layout, { ...pos, i: id, y: 999 }] }; }); }}><Copy size={14} /> Duplicate</button>
               <button className="danger" onClick={() => { close(); mutatePage((p) => ({ ...p, visuals: p.visuals.filter((x) => x.id !== v.id), layout: p.layout.filter((l) => l.i !== v.id) })); }}><Trash2 size={14} /> Remove</button>
@@ -198,6 +220,7 @@ export const VisualCard = memo(function VisualCard({ visual: v, onDrillThrough }
       </header>
       <div className="card-body">{body()}</div>
       {isChart && !tableView && build?.meta.note && !build.meta.empty && <p className="card-note">{build.meta.note}</p>}
+      {playback && <TimePlayerDialog spec={playback} dark={dark} palette={palette} onClose={() => setPlayback(null)} />}
       {menu && (
         <div className="ctx-back" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }}>
           <div className="ctx" role="menu" style={{ left: menu.x, top: menu.y }} onMouseDown={(e) => e.stopPropagation()}>

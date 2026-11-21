@@ -1,14 +1,14 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
 import { useEffect, useRef } from 'react';
 import { BarChart, BoxplotChart, HeatmapChart, LineChart, PieChart, ScatterChart, TreemapChart } from 'echarts/charts';
-import { AriaComponent, GridComponent, LegendComponent, MarkLineComponent, TitleComponent, TooltipComponent, VisualMapComponent } from 'echarts/components';
+import { AriaComponent, GraphicComponent, GridComponent, LegendComponent, MarkLineComponent, MarkPointComponent, TitleComponent, TooltipComponent, VisualMapComponent } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 
 echarts.use([
   BarChart, LineChart, PieChart, ScatterChart, HeatmapChart, BoxplotChart, TreemapChart,
-  GridComponent, TooltipComponent, LegendComponent, TitleComponent, VisualMapComponent, MarkLineComponent, AriaComponent, CanvasRenderer,
+  GridComponent, TooltipComponent, LegendComponent, TitleComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent, GraphicComponent, AriaComponent, CanvasRenderer,
 ]);
 
 export interface ChartEvent { dataIndex: number; name: string; x: number; y: number; series?: string }
@@ -19,6 +19,8 @@ interface Props {
   patterns: boolean;
   /** Plays a slower, staggered entrance the first time the chart is drawn. */
   entrance?: boolean;
+  /** Updates the chart in place instead of redrawing it, so values glide to their new positions (time playback). */
+  merge?: boolean;
   onClick?: (e: ChartEvent) => void;
   onContext?: (e: ChartEvent) => void;
 }
@@ -30,7 +32,7 @@ const withAria = (o: EChartsCoreOption, label: string, patterns: boolean) => ({
 
 const ENTRANCE = { animationDuration: 1000, animationEasing: 'cubicOut' as const, animationDelay: (i: number) => Math.min(i * 35, 700) };
 
-export function EChart({ option, label, patterns, entrance, onClick, onContext }: Props) {
+export function EChart({ option, label, patterns, entrance, merge, onClick, onContext }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
   const drawn = useRef(false);
@@ -52,9 +54,9 @@ export function EChart({ option, label, patterns, entrance, onClick, onContext }
 
   useEffect(() => {
     const first = !drawn.current && entrance && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
-    chart.current?.setOption(withAria(first ? { ...option, ...ENTRANCE } : option, label, patterns), { notMerge: true, lazyUpdate: true });
+    chart.current?.setOption(withAria(first ? { ...option, ...ENTRANCE } : option, label, patterns), { notMerge: !(merge && drawn.current), lazyUpdate: !merge });
     drawn.current = true;
-  }, [option, label, patterns, entrance]);
+  }, [option, label, patterns, entrance, merge]);
 
   return <div ref={host} className="echart" role="img" aria-label={label} onContextMenu={(e) => e.preventDefault()} />;
 }

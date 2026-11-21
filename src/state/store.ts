@@ -62,6 +62,10 @@ interface State {
   schemaNotice: SchemaDiff | null;
   autoNotice: AutoSummary | null;
   revision: number;
+  /** A what-if scenario: one number column raised or lowered by a percentage. Never saved. */
+  whatIf: WhatIf | null;
+  /** The real engine while a what-if scenario is shown. */
+  baseEngine: Engine | null;
 
   setRoute(r: Route): void;
   setTheme(m: ThemeMode): void;
@@ -105,6 +109,15 @@ interface State {
   addTemplatePage(id: string): void;
   dismissSchemaNotice(): void;
   dismissAutoNotice(): void;
+  setWhatIf(w: WhatIf | null): void;
+}
+
+export interface WhatIf { col: string; pct: number }
+
+/** The table with one column scaled, for a what-if scenario. Other columns are shared, not copied. */
+export function scaledTable(t: DataTable, w: WhatIf): DataTable {
+  const f = 1 + w.pct / 100;
+  return { ...t, columns: t.columns.map((c) => (c.name === w.col ? { ...c, values: c.values.map((v) => (typeof v === 'number' ? Math.round(v * f * 1e6) / 1e6 : v)) } : c)) };
 }
 
 function readPref<T extends string>(key: string, fallback: T): T {
@@ -203,7 +216,7 @@ export const useStore = create<State>((set, get) => {
     projectId: null, projectName: '', raws: [], combine: { mode: 'single' }, locale: DEFAULT_LOCALE,
     base: null, inferred: [], findings: [], quality: null, disabled: [], steps: [], redoSteps: [], table: null,
     engine: null, report: null, pageId: null, selectedVisual: null, selectedElement: null, slicers: [], selection: null, interaction: 'filter',
-    undoStack: [], redoStack: [], schemaNotice: null, autoNotice: null, revision: 0,
+    undoStack: [], redoStack: [], schemaNotice: null, autoNotice: null, revision: 0, whatIf: null, baseEngine: null,
 
     setRoute: (route) => { set({ route }); if (location.hash !== `#/${route === 'home' ? '' : route}`) location.hash = `/${route === 'home' ? '' : route}`; },
     setTheme: (themeMode) => { writePref('srw-theme', themeMode); set({ themeMode }); },
@@ -348,7 +361,7 @@ export const useStore = create<State>((set, get) => {
       } else {
         report = newReport(engine, s.projectName || 'Report');
       }
-      set({ engine, report, pageId: report.pages.find((p) => p.id === s.pageId)?.id ?? report.pages[0]?.id ?? null, slicers: [], selection: null, revision: s.revision + 1 });
+      set({ engine, report, pageId: report.pages.find((p) => p.id === s.pageId)?.id ?? report.pages[0]?.id ?? null, slicers: [], selection: null, revision: s.revision + 1, whatIf: null, baseEngine: null });
       get().setRoute('report');
       persist();
     },
@@ -425,6 +438,16 @@ export const useStore = create<State>((set, get) => {
     },
     dismissSchemaNotice: () => set({ schemaNotice: null }),
     dismissAutoNotice: () => set({ autoNotice: null }),
+    setWhatIf: (w) => {
+      const s = get();
+      const base = s.baseEngine ?? s.engine;
+      if (!base || !s.report) return;
+      base.setMeasures(s.report.measures);
+      base.setParams(s.report.parameters);
+      if (!w || !w.pct || !base.column(w.col)) { set({ engine: base, baseEngine: null, whatIf: null, revision: s.revision + 1 }); return; }
+      const engine = new Engine(scaledTable(base.table, w), s.report.measures, s.report.parameters);
+      set({ engine, baseEngine: base, whatIf: w, revision: s.revision + 1 });
+    },
   };
 });
 

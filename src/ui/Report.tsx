@@ -2,8 +2,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
 import {
-  AlertTriangle, ArrowLeft, ArrowRight, Bookmark, BrainCircuit, Check, Pause, Play, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Copy, LockKeyhole, Download, Filter, Highlighter, MonitorPlay, Palette, PanelRight, Pencil, Plus, Printer, Redo2, RefreshCw, Search, SlidersHorizontal, Sparkles, Undo2, Volume2, VolumeX, X,
+  AlertTriangle, ArrowLeft, ArrowRight, Bookmark, BrainCircuit, Check, Pause, Play, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Copy, LockKeyhole, Download, Filter, Highlighter, MonitorPlay, Palette, PanelRight, Pencil, Plus, Printer, Redo2, RefreshCw, Search, SlidersHorizontal, Sparkles, Undo2, Volume2, VolumeX, X, Captions as CaptionsIcon, FlaskConical, Maximize, MessageCircleQuestion, Presentation,
 } from 'lucide-react';
+import { askAssistant, emptyMemory } from '../core/assistant';
+import { rehearsalNote } from '../core/presenting';
 import { clonePage, resolveDesign } from '../core/design';
 import { formatCell, formatNumber } from '../core/format';
 import { newId, recommendTemplates } from '../core/insights';
@@ -19,8 +21,10 @@ import { GUIDE_REVEAL } from './GuideAssistant';
 import { NameInput } from './NameInput';
 import { ElementCard } from './PageElements';
 import { SidePanel, type SideTab } from './SidePanel';
-import { canSpeak, speak } from './narrator';
-import { slideNarration, StorySlideView, useStoryDeck } from './StoryDeck';
+import { canSpeak, captionSentences, speak } from './narrator';
+import { AnswerSlide, AskBox, Captions, PresenterPanel, PresenterWindow, WhatIfBadge, WhatIfControl, type LiveAnswer } from './PresentExtras';
+import { slideNarration, slideTitle, StorySlideView, useStoryDeck } from './StoryDeck';
+import { availableLanguages, canTranslate, useTranslated } from './translate';
 import { VisualCard, type DrillTarget } from './VisualCard';
 
 const Grid = WidthProvider(Responsive);
@@ -94,6 +98,10 @@ function FilterBar() {
       )}
       {selection && <span className="chip sel">{selection.label}<button aria-label="Clear chart selection" onClick={() => setSelection(null)}><X size={12} /></button></span>}
       {(slicers.length > 0 || selection) && <button className="link" onClick={clear}>Clear all</button>}
+      <Popover label="What-if" button={() => <button className="btn sm ghost" data-guide="what-if" title="Try a what-if: raise or lower a number and see every chart change"><FlaskConical size={14} /> What-if</button>}>
+        {() => <div className="whatif-pop"><b>What if a number changed?</b><WhatIfControl /><small>Only on screen. It is never saved, and downloads always use the real numbers.</small></div>}
+      </Popover>
+      <WhatIfBadge />
       <div className="spacer" />
       <span className="rows-count">{rows.toLocaleString()} of {engine.table.rowCount.toLocaleString()} rows</span>
       <div className="segmented text" role="radiogroup" aria-label="When a chart is clicked">
@@ -190,38 +198,102 @@ export function Report() {
   // With the voice on, autoplay reads each slide aloud and moves on when it finishes.
   const [voice, setVoiceState] = useState(() => { try { return canSpeak() && localStorage.getItem('srw-present-voice') === 'on'; } catch { return false; } });
   const setVoice = (on: boolean) => { setVoiceState(on); try { localStorage.setItem('srw-present-voice', on ? 'on' : 'off'); } catch { /* private mode */ } };
-  const narration = useRef('');
-  narration.current = storySlide ? slideNarration(storySlide) : deck.pages[page?.id ?? ''] ?? page?.name ?? '';
+  // Captions, in English or in a language the browser can translate on this device.
+  const [captions, setCaptionsState] = useState(() => { try { return localStorage.getItem('srw-present-captions') === 'on'; } catch { return false; } });
+  const setCaptions = (on: boolean) => { setCaptionsState(on); try { localStorage.setItem('srw-present-captions', on ? 'on' : 'off'); } catch { /* private mode */ } };
+  const [lang, setLang] = useState('en');
+  const [languages, setLanguages] = useState<[string, string][]>([]);
+  useEffect(() => { if (presenting && canTranslate()) void availableLanguages().then(setLanguages); }, [presenting]);
+  // Questions from the audience are answered on their own slide.
+  const [answer, setAnswer] = useState<LiveAnswer | null>(null);
+  const [asking, setAsking] = useState(false);
+  // The presenter view opens in a second window. While it is open, leaving full screen does not end the presentation.
+  const [presenter, setPresenter] = useState(false);
+  const keepOpen = useRef(false);
+  const blockedAt = useRef(0);
+  keepOpen.current = presenter;
+  const titles = useMemo(() => [...deck.intro.map(slideTitle), ...report.pages.map((p) => p.name), ...deck.outro.map(slideTitle)], [deck, report.pages]);
+  const notes = useMemo(() => [...deck.intro.map(slideNarration), ...report.pages.map((p) => deck.pages[p.id] ?? p.name), ...deck.outro.map(slideNarration)], [deck, report.pages]);
+  // Rehearsal: how long each slide stayed on screen.
+  const spent = useRef<number[]>([]);
+  const started = useRef(Date.now());
+  const [slideStart, setSlideStart] = useState(Date.now());
+  const slideStartRef = useRef(slideStart);
+  const rehearse = useRef({ titles, notes, pos: deckPos });
+  rehearse.current = { titles, notes, pos: deckPos };
+  useEffect(() => {
+    if (!presenting) return;
+    const at = Date.now();
+    setSlideStart(at);
+    slideStartRef.current = at;
+    const pos = deckPos;
+    return () => { spent.current[pos] = (spent.current[pos] ?? 0) + (Date.now() - at); };
+  }, [presenting, deckPos]);
+
+  const english = answer ? answer.reply.text : notes[deckPos] ?? '';
+  const spoken = useTranslated(english, lang);
+  const [sentenceAt, setSentenceAt] = useState(-1);
+  useEffect(() => setSentenceAt(-1), [deckPos, answer, lang]);
   // Autoplay moves to the next slide every 9 seconds, or after the narration, and stops at the end.
   useEffect(() => {
-    if (!presenting || !playing) return;
+    if (!presenting || !playing || answer) return;
     const last = deckPos >= deckTotal - 1;
     const next = () => { if (last) setPlaying(false); else stepPage(1); };
     if (voice && canSpeak()) {
-      const started = Date.now();
+      if (spoken === null) return;
+      const begun = Date.now();
       let wait: ReturnType<typeof setTimeout> | undefined;
-      const stop = speak(narration.current, () => { wait = setTimeout(next, Math.max(0, MIN_SLIDE_MS - (Date.now() - started))); });
+      const stop = speak(spoken, () => { wait = setTimeout(next, Math.max(0, MIN_SLIDE_MS - (Date.now() - begun))); }, { lang, onSentence: setSentenceAt });
       return () => { stop(); clearTimeout(wait); };
     }
     if (last) { setPlaying(false); return; }
     const t = setTimeout(next, SLIDE_MS);
     return () => clearTimeout(t);
-  }, [presenting, playing, deckPos, deckTotal, stepPage, voice]);
-  const startPresenting = () => { s.selectVisual(null); setDeckPos(0); setPlaying(false); setPresenting(true); void root.current?.requestFullscreen?.().catch(() => undefined); };
-  const stopPresenting = useCallback(() => { setPresenting(false); setPlaying(false); if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); }, []);
+  }, [presenting, playing, deckPos, deckTotal, stepPage, voice, spoken, lang, answer]);
+  // An answer is read aloud once when the voice is on.
+  useEffect(() => {
+    if (!presenting || !answer || !voice || spoken === null) return;
+    return speak(spoken, () => undefined, { lang, onSentence: setSentenceAt });
+  }, [presenting, answer, voice, spoken, lang]);
+  const captionText = !captions || spoken === null ? '' : sentenceAt >= 0 ? (captionSentences(spoken, lang)[sentenceAt] ?? '') : spoken;
+  const ask = (question: string) => {
+    const reply = askAssistant(question, { en: engine, report, findings: s.findings.filter((f) => !s.disabled.includes(f.id)), cs, memory: report.assistant ?? emptyMemory() });
+    setPlaying(false);
+    setAsking(false);
+    setAnswer({ question, reply });
+  };
+
+  const startPresenting = () => {
+    s.selectVisual(null); setDeckPos(0); setPlaying(false); setAnswer(null); setAsking(false);
+    spent.current = []; started.current = Date.now();
+    setPresenting(true);
+    void root.current?.requestFullscreen?.().catch(() => undefined);
+  };
+  const stopPresenting = useCallback(() => {
+    const r = rehearse.current;
+    const times = [...spent.current];
+    times[r.pos] = (times[r.pos] ?? 0) + (Date.now() - slideStartRef.current);
+    const note = rehearsalNote(r.titles, r.notes, times);
+    if (note) useStore.getState().toast('info', note);
+    setPresenting(false); setPlaying(false); setPresenter(false); setAnswer(null); setAsking(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  }, []);
   useEffect(() => {
     if (!presenting) return;
     const key = (e: KeyboardEvent) => {
-      if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); stepPage(1); }
-      if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); stepPage(-1); }
-      if (e.key === 'Escape') stopPresenting();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return;
+      if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); if (answer) setAnswer(null); else stepPage(1); }
+      if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); if (answer) setAnswer(null); else stepPage(-1); }
+      if (e.key === 'q' || e.key === '?') { e.preventDefault(); setAsking(true); }
+      if (e.key === 'c') setCaptions(!captions);
+      if (e.key === 'Escape') { if (answer) setAnswer(null); else if (asking) setAsking(false); else stopPresenting(); }
     };
     let wasFull = false;
-    const screen = () => { if (document.fullscreenElement) wasFull = true; else if (wasFull) setPresenting(false); };
+    const screen = () => { if (document.fullscreenElement) wasFull = true; else if (wasFull && !keepOpen.current) setPresenting(false); };
     addEventListener('keydown', key);
     document.addEventListener('fullscreenchange', screen);
     return () => { removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', screen); };
-  }, [presenting, stepPage, stopPresenting]);
+  }, [presenting, stepPage, stopPresenting, answer, asking, captions]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { dispatchEvent(new Event('resize')); }, [presenting, side]);
 
   // The guide can open the assistant in the side panel when it suggests asking a question.
@@ -296,7 +368,7 @@ export function Report() {
         <button className={`btn ghost ${analyst ? 'active' : ''}`} data-guide="analyst" aria-pressed={analyst} onClick={() => setAnalyst(!analyst)}><BrainCircuit size={15} /> Analyst</button>
         <button className="btn ghost" data-guide="present" onClick={startPresenting}><MonitorPlay size={15} /> Present</button>
         <button className="btn ghost" data-guide="video" onClick={() => setVideo(true)}><Clapperboard size={15} /> Video</button>
-        <button className="btn primary" data-guide="download" onClick={() => setExporting(true)}><Download size={15} /> Download</button>
+        <button className="btn primary" data-guide="download" onClick={() => { if (s.whatIf) { s.setWhatIf(null); s.toast('info', 'The what-if change was undone, so the download shows the real numbers.'); } setExporting(true); }}><Download size={15} /> Download</button>
       </header>
 
       {s.schemaNotice && (
@@ -377,7 +449,20 @@ export function Report() {
         </main>
         {side && !presenting && <SidePanel visual={selected} cs={cs} tab={sideTab} onTab={setSideTab} onClose={() => setSide(false)} />}
       </div>
-      {storySlide && <div className="story-stage"><StorySlideView key={deckPos} slide={storySlide} index={deckPos} /></div>}
+      {storySlide && !answer && <div className="story-stage"><StorySlideView key={deckPos} slide={storySlide} index={deckPos} /></div>}
+      {presenting && answer && <div className="story-stage"><AnswerSlide key={answer.question} answer={answer} cs={cs} onClose={() => setAnswer(null)} /></div>}
+      {presenting && captions && <Captions text={captionText} />}
+      {presenting && asking && <AskBox onAsk={ask} onClose={() => setAsking(false)} />}
+      {presenting && presenter && (
+        <PresenterWindow onClosed={(opened) => { setPresenter(false); if (!opened && Date.now() - blockedAt.current > 3000) { blockedAt.current = Date.now(); s.toast('error', 'The browser blocked the presenter window. Allow pop-ups for this site, then try again.'); } }}>
+          <PresenterPanel
+            index={deckPos} titles={titles} notes={notes} spentMs={spent.current} slideStart={slideStart} started={started.current}
+            playing={playing} voice={voice} canVoice={canSpeak()}
+            onStep={(by) => { setAnswer(null); stepPage(by); }} onPlay={() => setPlaying(!playing)} onVoice={() => setVoice(!voice)} onAsk={ask}
+            onResetTimes={() => { spent.current = []; started.current = Date.now(); setSlideStart(Date.now()); slideStartRef.current = Date.now(); }}
+          />
+        </PresenterWindow>
+      )}
       {presenting && (
         <nav className="present-bar" aria-label="Presentation controls">
           <span className="present-progress" aria-hidden="true"><i style={{ width: `${((deckPos + 1) / Math.max(1, deckTotal)) * 100}%` }} /></span>
@@ -388,6 +473,18 @@ export function Report() {
           {canSpeak() && <button className={`icon-btn ${voice ? 'on' : ''}`} aria-label={voice ? 'Turn the voice off' : 'Read the slides aloud'} aria-pressed={voice} title={voice ? 'Voice on' : 'Read the slides aloud'} onClick={() => setVoice(!voice)}>{voice ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
           {playing && voice && <span className="present-speaking" aria-label="Narrating" role="img"><i /><i /><i /><i /></span>}
           {playing && !voice && deckPos < deckTotal - 1 && <span className="present-timer" key={deckPos} aria-hidden="true"><i style={{ animationDuration: `${SLIDE_MS}ms` }} /></span>}
+          <span className="present-sep" aria-hidden="true" />
+          <button className={`icon-btn ${asking || answer ? 'on' : ''}`} aria-label="Ask a question (Q)" title="Ask a question (Q)" onClick={() => setAsking(!asking)}><MessageCircleQuestion size={16} /></button>
+          <button className={`icon-btn ${captions ? 'on' : ''}`} aria-label={captions ? 'Hide captions (C)' : 'Show captions (C)'} aria-pressed={captions} title="Captions (C)" onClick={() => setCaptions(!captions)}><CaptionsIcon size={16} /></button>
+          {languages.length > 0 && (
+            <select className="present-lang" aria-label="Caption and voice language" title="Translated on this device" value={lang} onChange={(e) => setLang(e.target.value)}>
+              <option value="en">English</option>
+              {languages.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </select>
+          )}
+          <button className={`icon-btn ${presenter ? 'on' : ''}`} aria-label="Presenter view" title="Presenter view: notes, next slide, and timers in a second window" onClick={() => setPresenter(!presenter)}><Presentation size={16} /></button>
+          {!document.fullscreenElement && <button className="icon-btn" aria-label="Full screen" title="Full screen" onClick={() => void root.current?.requestFullscreen?.().catch(() => undefined)}><Maximize size={15} /></button>}
+          <WhatIfBadge />
           <button className="btn sm" onClick={stopPresenting}><X size={14} /> Exit</button>
         </nav>
       )}
