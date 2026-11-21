@@ -1,9 +1,15 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
+import { avatarById, DEFAULT_AVATAR, videoMouth } from './avatars';
+import { drawAvatar, drawPhotoAvatar, speakingRing } from './avatarDraw';
 import { captionsFor, sizeOf, STYLES, TRANSITION_SECONDS, type Box, type BoxName, type Timeline, type VideoProject, type VideoScene, type VideoStyle } from './project';
 
 /** Draws any moment of the video. The same code powers the preview and the exported file. */
 
 export type Assets = Map<string, CanvasImageSource & { width: number; height: number }>;
+/** Loudness of each scene's recorded voice, so the presenter's mouth follows it. */
+export type Envelopes = Map<string, Float32Array>;
+/** The asset key of a photo presenter. */
+export const AVATAR_PHOTO = 'avatar-photo';
 type Ctx = CanvasRenderingContext2D;
 
 const FONT = 'system-ui, "Segoe UI", Roboto, sans-serif';
@@ -56,7 +62,18 @@ function background(c: Ctx, W: number, H: number, st: VideoStyle, scene: VideoSc
   c.restore();
 }
 
-function presenter(c: Ctx, x: number, y: number, r: number, s: number, st: VideoStyle, t: number, speaking: boolean) {
+function presenter(c: Ctx, x: number, y: number, r: number, s: number, st: VideoStyle, t: number, speaking: boolean, project: VideoProject, assets: Assets, envelope?: Float32Array) {
+  const choice = project.avatar ?? DEFAULT_AVATAR;
+  const mouth = videoMouth(t, speaking, envelope);
+  c.save(); c.beginPath(); c.arc(x, y, r + 4 * s, 0, Math.PI * 2); c.fillStyle = st.accent; c.fill(); c.restore();
+  const photo = choice.kind === 'photo' ? assets.get(AVATAR_PHOTO) : undefined;
+  if (photo) { drawPhotoAvatar(c, photo, x, y, r, t); speakingRing(c, x, y, r, st.accent, mouth); return; }
+  if (choice.kind === 'character') { drawAvatar(c, avatarById(choice.id), x, y, r, t, mouth); return; }
+  classicPresenter(c, x, y, r, s, st, t, speaking);
+}
+
+/** The original simple presenter, used when a chosen photo is not available. */
+function classicPresenter(c: Ctx, x: number, y: number, r: number, s: number, st: VideoStyle, t: number, speaking: boolean) {
   c.save();
   c.beginPath(); c.arc(x, y, r + 4 * s, 0, Math.PI * 2); c.fillStyle = st.accent; c.fill();
   c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fillStyle = '#eaf1fb'; c.fill(); c.clip();
@@ -204,7 +221,7 @@ function chartCard(c: Ctx, img: Assets extends Map<string, infer V> ? V : never,
   c.restore();
 }
 
-export function drawScene(c: Ctx, project: VideoProject, scene: VideoScene, t: number, seconds: number, assets: Assets) {
+export function drawScene(c: Ctx, project: VideoProject, scene: VideoScene, t: number, seconds: number, assets: Assets, envelopes?: Envelopes) {
   const { width: W, height: H } = sizeOf(project);
   const st = STYLES.find((x) => x.id === project.styleId) ?? STYLES[0];
   const s = Math.min(W, H) / 720;
@@ -254,7 +271,11 @@ export function drawScene(c: Ctx, project: VideoProject, scene: VideoScene, t: n
   }
 
   const face = project.presenter ? place('presenter') : null;
-  if (face) presenter(c, face.x + face.w / 2, face.y + face.h / 2, Math.max(8 * s, Math.min(face.w, face.h) / 2 - 4 * s), s, st, t, t > 0.3 && t < seconds - 0.4);
+  if (face) {
+    // The mouth rests between sentences, following the caption timing, unless a recorded voice leads it.
+    const talking = t > 0.3 && t < seconds - 0.4 && captionsFor(scene.narration, seconds).some((x) => t >= x.start && t < x.end - 0.15);
+    presenter(c, face.x + face.w / 2, face.y + face.h / 2, Math.max(8 * s, Math.min(face.w, face.h) / 2 - 4 * s), s, st, t, talking, project, assets, envelopes?.get(scene.id));
+  }
 
   if (project.captions) {
     const cap = captionsFor(scene.narration, seconds).find((x) => t >= x.start && t < x.end);
@@ -283,7 +304,7 @@ function layer(name: string, W: number, H: number) {
 }
 
 /** Draws the video at a point in time, blending scenes during a transition. */
-export function drawFrame(c: Ctx, project: VideoProject, tl: Timeline, time: number, assets: Assets) {
+export function drawFrame(c: Ctx, project: VideoProject, tl: Timeline, time: number, assets: Assets, envelopes?: Envelopes) {
   const { width: W, height: H } = sizeOf(project);
   const T = Math.max(0, Math.min(time, Math.max(0, tl.total - 0.001)));
   let i = tl.starts.findIndex((st, k) => T >= st && T < st + tl.durations[k]);
@@ -293,12 +314,12 @@ export function drawFrame(c: Ctx, project: VideoProject, tl: Timeline, time: num
   const t = T - tl.starts[i];
   const inTransition = i > 0 && scene.transition !== 'none' && t < TRANSITION_SECONDS;
   if (!inTransition) {
-    drawScene(c, project, scene, t, tl.durations[i], assets);
+    drawScene(c, project, scene, t, tl.durations[i], assets, envelopes);
   } else {
     const a = layer('a', W, H);
     const b = layer('b', W, H);
-    drawScene(a.getContext('2d')!, project, project.scenes[i - 1], tl.durations[i - 1], tl.durations[i - 1], assets);
-    drawScene(b.getContext('2d')!, project, scene, t, tl.durations[i], assets);
+    drawScene(a.getContext('2d')!, project, project.scenes[i - 1], tl.durations[i - 1], tl.durations[i - 1], assets, envelopes);
+    drawScene(b.getContext('2d')!, project, scene, t, tl.durations[i], assets, envelopes);
     const p = ease(t / TRANSITION_SECONDS);
     c.drawImage(a, 0, 0);
     c.save();

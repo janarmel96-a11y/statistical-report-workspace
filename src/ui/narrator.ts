@@ -21,8 +21,17 @@ export function voiceFor(lang: string): SpeechSynthesisVoice | undefined {
   return voices.find((v) => codes.some((c) => v.lang.toLowerCase().startsWith(c)));
 }
 
+/**
+ * What the voice is doing right now, so a presenter's mouth can follow it: whether it is speaking,
+ * when the last word started, and whether this voice reports words at all.
+ */
+export const speechActivity = { speaking: false, lastWord: 0, words: false };
+
 export interface SpeakOptions {
   lang?: string;
+  /** Voice pitch and speed for the chosen presenter, around 1. */
+  pitch?: number;
+  rate?: number;
   /** Called as each sentence starts, for captions. */
   onSentence?: (index: number) => void;
 }
@@ -36,7 +45,7 @@ export function speak(text: string, onDone: () => void, opts: SpeakOptions = {})
   const lang = opts.lang ?? 'en';
   let stopped = false;
   let finished = false;
-  const finish = () => { if (!finished && !stopped) { finished = true; onDone(); } };
+  const finish = () => { if (!finished && !stopped) { finished = true; speechActivity.speaking = false; onDone(); } };
   const sentences = captionSentences(text, lang);
   const voice = voiceFor(lang);
   if (!canSpeak() || !sentences.length || (lang !== 'en' && !voice)) {
@@ -45,7 +54,7 @@ export function speak(text: string, onDone: () => void, opts: SpeakOptions = {})
       ? sentences.slice(1).map((_, i) => setTimeout(() => { if (!stopped) opts.onSentence?.(i + 1); }, speakSeconds(sentences.slice(0, i + 1).join(' ')) * 1000))
       : [];
     const t = setTimeout(finish, sentences.length ? speakSeconds(text) * 1000 + 1000 : 9000);
-    return () => { stopped = true; clearTimeout(t); timers.forEach(clearTimeout); };
+    return () => { stopped = true; speechActivity.speaking = false; clearTimeout(t); timers.forEach(clearTimeout); };
   }
   const words = text.split(/\s+/).length;
   const guard = setTimeout(finish, Math.max(7000, (words / 1.8) * 1000 + 6000));
@@ -53,12 +62,15 @@ export function speak(text: string, onDone: () => void, opts: SpeakOptions = {})
   sentences.forEach((s, i) => {
     const u = new SpeechSynthesisUtterance(s);
     if (voice) { u.voice = voice; u.lang = voice.lang; }
-    u.onstart = () => { if (!stopped) opts.onSentence?.(i); };
+    if (opts.pitch) u.pitch = Math.max(0.5, Math.min(1.8, opts.pitch));
+    if (opts.rate) u.rate = Math.max(0.6, Math.min(1.6, opts.rate));
+    u.onstart = () => { if (!stopped) { speechActivity.speaking = true; opts.onSentence?.(i); } };
+    u.onboundary = (e) => { if (e.name === 'word' && !stopped) { speechActivity.words = true; speechActivity.lastWord = performance.now(); } };
     if (i === sentences.length - 1) {
-      u.onend = () => setTimeout(finish, 800);
-      u.onerror = () => setTimeout(finish, 800);
+      u.onend = () => { if (!stopped) speechActivity.speaking = false; setTimeout(finish, 800); };
+      u.onerror = () => { if (!stopped) speechActivity.speaking = false; setTimeout(finish, 800); };
     }
     speechSynthesis.speak(u);
   });
-  return () => { stopped = true; clearTimeout(guard); speechSynthesis.cancel(); };
+  return () => { stopped = true; speechActivity.speaking = false; clearTimeout(guard); speechSynthesis.cancel(); };
 }

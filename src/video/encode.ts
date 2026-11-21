@@ -1,6 +1,7 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { sizeOf, type Timeline, type VideoProject } from './project';
+import { voiceEnvelope } from './avatars';
 import { drawFrame, type Assets } from './render';
 
 /** Creates an MP4 on this device, faster than real time, using the browser's built-in encoders. */
@@ -58,6 +59,8 @@ async function pickVideoCodec(width: number, height: number, bitrate: number) {
 export const canExportVideo = () => typeof VideoEncoder !== 'undefined' && typeof AudioEncoder !== 'undefined';
 
 export async function encodeVideo(project: VideoProject, tl: Timeline, assets: Assets, voices: Map<string, AudioBuffer>, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<Blob> {
+  // Recorded voices lead the presenter's mouth.
+  const envelopes = new Map([...voices].map(([id, b]) => [id, voiceEnvelope(b.getChannelData(0), b.sampleRate)]));
   if (!canExportVideo()) throw new Error('Video export needs a current version of Chrome or Edge.');
   const { width, height } = sizeOf(project);
   const video = await pickVideoCodec(width, height, project.quality === 1080 ? 8_000_000 : 4_500_000);
@@ -87,7 +90,7 @@ export async function encodeVideo(project: VideoProject, tl: Timeline, assets: A
   for (let f = 0; f < frames; f++) {
     if (signal.aborted) { ve.close(); throw new DOMException('Cancelled', 'AbortError'); }
     if (failure) throw failure;
-    drawFrame(ctx, project, tl, f / FPS, assets);
+    drawFrame(ctx, project, tl, f / FPS, assets, envelopes);
     const frame = new VideoFrame(canvas, { timestamp: Math.round((f * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
     ve.encode(frame, { keyFrame: f % (FPS * 2) === 0 });
     frame.close();

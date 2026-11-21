@@ -1,4 +1,5 @@
 // Created by Jan Armel Java Ajeno. Copyright (c) 2026. All rights reserved.
+import type { AvatarChoice } from './avatars';
 import type { SceneKind, StoryKpi, StoryScene } from '../core/story';
 
 export type VideoFormat = 'landscape' | 'portrait' | 'square';
@@ -64,6 +65,8 @@ export interface VideoProject {
   music: Music;
   captions: boolean;
   presenter: boolean;
+  /** Who presents: a 3D or 2D cartoon character, or a photo. */
+  avatar?: AvatarChoice;
   /** Words spoken per second when scene length is calculated from the script. */
   pace: number;
   scenes: VideoScene[];

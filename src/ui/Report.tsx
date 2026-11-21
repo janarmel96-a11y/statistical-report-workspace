@@ -2,8 +2,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
 import {
-  AlertTriangle, ArrowLeft, ArrowRight, Bookmark, BrainCircuit, Check, Pause, Play, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Copy, LockKeyhole, Download, Filter, Highlighter, MonitorPlay, Palette, PanelRight, Pencil, Plus, Printer, Redo2, RefreshCw, Search, SlidersHorizontal, Sparkles, Undo2, Volume2, VolumeX, X, Captions as CaptionsIcon, FlaskConical, Maximize, MessageCircleQuestion, Presentation,
+  AlertTriangle, ArrowLeft, ArrowRight, Bookmark, BrainCircuit, Check, Pause, Play, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Copy, LockKeyhole, Download, Filter, Highlighter, MonitorPlay, Palette, PanelRight, Pencil, Plus, Printer, Redo2, RefreshCw, Search, SlidersHorizontal, Sparkles, Undo2, Volume2, VolumeX, X, Captions as CaptionsIcon, FlaskConical, Maximize, MessageCircleQuestion, Presentation, UserRound,
 } from 'lucide-react';
+import { voiceOf } from '../video/avatars';
+import { AvatarBubble, AvatarPicker, readAvatar, saveAvatar } from './AvatarPicker';
 import { askAssistant, emptyMemory } from '../core/assistant';
 import { rehearsalNote } from '../core/presenting';
 import { clonePage, resolveDesign } from '../core/design';
@@ -202,6 +204,12 @@ export function Report() {
   const [captions, setCaptionsState] = useState(() => { try { return localStorage.getItem('srw-present-captions') === 'on'; } catch { return false; } });
   const setCaptions = (on: boolean) => { setCaptionsState(on); try { localStorage.setItem('srw-present-captions', on ? 'on' : 'off'); } catch { /* private mode */ } };
   const [lang, setLang] = useState('en');
+  // The presenter shown in the corner while the slides are read aloud.
+  const [avatar, setAvatar] = useState(readAvatar);
+  const [showAvatar, setShowAvatarState] = useState(() => { try { return localStorage.getItem('srw-present-avatar') !== 'off'; } catch { return true; } });
+  const setShowAvatar = (on: boolean) => { setShowAvatarState(on); try { localStorage.setItem('srw-present-avatar', on ? 'on' : 'off'); } catch { /* private mode */ } };
+  const [pickingAvatar, setPickingAvatar] = useState(false);
+  const tune = showAvatar ? voiceOf(avatar) : { pitch: 1, rate: 1 };
   const [languages, setLanguages] = useState<[string, string][]>([]);
   useEffect(() => { if (presenting && canTranslate()) void availableLanguages().then(setLanguages); }, [presenting]);
   // Questions from the audience are answered on their own slide.
@@ -243,18 +251,18 @@ export function Report() {
       if (spoken === null) return;
       const begun = Date.now();
       let wait: ReturnType<typeof setTimeout> | undefined;
-      const stop = speak(spoken, () => { wait = setTimeout(next, Math.max(0, MIN_SLIDE_MS - (Date.now() - begun))); }, { lang, onSentence: setSentenceAt });
+      const stop = speak(spoken, () => { wait = setTimeout(next, Math.max(0, MIN_SLIDE_MS - (Date.now() - begun))); }, { lang, onSentence: setSentenceAt, pitch: tune.pitch, rate: tune.rate });
       return () => { stop(); clearTimeout(wait); };
     }
     if (last) { setPlaying(false); return; }
     const t = setTimeout(next, SLIDE_MS);
     return () => clearTimeout(t);
-  }, [presenting, playing, deckPos, deckTotal, stepPage, voice, spoken, lang, answer]);
+  }, [presenting, playing, deckPos, deckTotal, stepPage, voice, spoken, lang, answer, tune.pitch, tune.rate]);
   // An answer is read aloud once when the voice is on.
   useEffect(() => {
     if (!presenting || !answer || !voice || spoken === null) return;
-    return speak(spoken, () => undefined, { lang, onSentence: setSentenceAt });
-  }, [presenting, answer, voice, spoken, lang]);
+    return speak(spoken, () => undefined, { lang, onSentence: setSentenceAt, pitch: tune.pitch, rate: tune.rate });
+  }, [presenting, answer, voice, spoken, lang, tune.pitch, tune.rate]);
   const captionText = !captions || spoken === null ? '' : sentenceAt >= 0 ? (captionSentences(spoken, lang)[sentenceAt] ?? '') : spoken;
   const ask = (question: string) => {
     const reply = askAssistant(question, { en: engine, report, findings: s.findings.filter((f) => !s.disabled.includes(f.id)), cs, memory: report.assistant ?? emptyMemory() });
@@ -264,7 +272,7 @@ export function Report() {
   };
 
   const startPresenting = () => {
-    s.selectVisual(null); setDeckPos(0); setPlaying(false); setAnswer(null); setAsking(false);
+    s.selectVisual(null); setDeckPos(0); setPlaying(false); setAnswer(null); setAsking(false); setAvatar(readAvatar());
     spent.current = []; started.current = Date.now();
     setPresenting(true);
     void root.current?.requestFullscreen?.().catch(() => undefined);
@@ -452,6 +460,8 @@ export function Report() {
       {storySlide && !answer && <div className="story-stage"><StorySlideView key={deckPos} slide={storySlide} index={deckPos} /></div>}
       {presenting && answer && <div className="story-stage"><AnswerSlide key={answer.question} answer={answer} cs={cs} onClose={() => setAnswer(null)} /></div>}
       {presenting && captions && <Captions text={captionText} />}
+      {presenting && voice && showAvatar && <AvatarBubble choice={avatar} onChange={() => { setPlaying(false); setPickingAvatar(true); }} />}
+      {presenting && pickingAvatar && <AvatarPicker portal={false} value={avatar} onSelect={(c) => { saveAvatar(c); setAvatar(c); setPickingAvatar(false); }} onClose={() => setPickingAvatar(false)} />}
       {presenting && asking && <AskBox onAsk={ask} onClose={() => setAsking(false)} />}
       {presenting && presenter && (
         <PresenterWindow onClosed={(opened) => { setPresenter(false); if (!opened && Date.now() - blockedAt.current > 3000) { blockedAt.current = Date.now(); s.toast('error', 'The browser blocked the presenter window. Allow pop-ups for this site, then try again.'); } }}>
@@ -475,6 +485,7 @@ export function Report() {
           {playing && !voice && deckPos < deckTotal - 1 && <span className="present-timer" key={deckPos} aria-hidden="true"><i style={{ animationDuration: `${SLIDE_MS}ms` }} /></span>}
           <span className="present-sep" aria-hidden="true" />
           <button className={`icon-btn ${asking || answer ? 'on' : ''}`} aria-label="Ask a question (Q)" title="Ask a question (Q)" onClick={() => setAsking(!asking)}><MessageCircleQuestion size={16} /></button>
+          {canSpeak() && voice && <button className={`icon-btn ${showAvatar ? 'on' : ''}`} aria-label={showAvatar ? 'Hide the presenter' : 'Show the presenter'} aria-pressed={showAvatar} title="Presenter" onClick={() => setShowAvatar(!showAvatar)}><UserRound size={16} /></button>}
           <button className={`icon-btn ${captions ? 'on' : ''}`} aria-label={captions ? 'Hide captions (C)' : 'Show captions (C)'} aria-pressed={captions} title="Captions (C)" onClick={() => setCaptions(!captions)}><CaptionsIcon size={16} /></button>
           {languages.length > 0 && (
             <select className="present-lang" aria-label="Caption and voice language" title="Translated on this device" value={lang} onChange={(e) => setLang(e.target.value)}>

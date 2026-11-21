@@ -7,7 +7,9 @@ import { chartImages, download, safeFileName, type ExportContext } from '../expo
 import { filterSummary, pageConstraints, slicerText, useStore } from '../state/store';
 import { canExportVideo, encodeVideo, renderAudio } from '../video/encode';
 import { moveBox, newScene, resizeBox, sceneSeconds, sizeOf, STYLES, subtitles, timelineOf, toVideoScenes, type Animation, type Box, type BoxName, type Handle, type Music, type Quality, type Transition, type VideoFormat, type VideoProject, type VideoScene } from '../video/project';
-import { drawFrame, sceneBoxes, type Assets } from '../video/render';
+import { AVATAR_PHOTO, drawFrame, sceneBoxes, type Assets, type Envelopes } from '../video/render';
+import { nameOf, voiceEnvelope, voiceOf, type AvatarChoice } from '../video/avatars';
+import { AvatarCanvas, AvatarPicker, readAvatar, saveAvatar } from './AvatarPicker';
 import { bestVoice, sentenceOffsets, sentencePauseMs, speechRate, splitSentences, spokenText } from '../video/speech';
 
 const FORMATS: [VideoFormat, string][] = [['landscape', 'Landscape'], ['portrait', 'Portrait'], ['square', 'Square']];
@@ -32,7 +34,8 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
   }));
 
   const [detail, setDetail] = useState<DetailLevel>('standard');
-  const [project, setProject] = useState<VideoProject>(() => ({ format: 'landscape', quality: 720, styleId: 'boardroom', music: 'calm', captions: true, presenter: true, pace: 2.4, scenes: makeScenes('standard') }));
+  const [project, setProject] = useState<VideoProject>(() => ({ format: 'landscape', quality: 720, styleId: 'boardroom', music: 'calm', captions: true, presenter: true, avatar: readAvatar(), pace: 2.4, scenes: makeScenes('standard') }));
+  const [picking, setPicking] = useState(false);
   const [undo, setUndo] = useState<VideoScene[][]>([]);
   const [redo, setRedo] = useState<VideoScene[][]>([]);
   const [selected, setSelected] = useState(project.scenes[0]?.id ?? '');
@@ -52,6 +55,7 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const assets = useRef<Assets>(new Map());
+  const envelopes = useRef<Envelopes>(new Map());
   const voices = useRef(new Map<string, AudioBuffer>());
   const abort = useRef<AbortController | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -137,8 +141,18 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const c = canvas.current?.getContext('2d');
-    if (c) drawFrame(c, project, tl, time, assets.current);
+    if (c) drawFrame(c, project, tl, time, assets.current, envelopes.current);
   });
+
+  // A photo presenter is loaded once and drawn in every frame.
+  useEffect(() => {
+    const choice = project.avatar;
+    if (choice?.kind !== 'photo') { assets.current.delete(AVATAR_PHOTO); bump((n) => n + 1); return; }
+    const el = new Image();
+    el.onload = () => { assets.current.set(AVATAR_PHOTO, el); bump((n) => n + 1); };
+    el.src = choice.image;
+  }, [project.avatar]);
+  const choosePresenter = (avatar: AvatarChoice) => { saveAvatar(avatar); setProject((x) => ({ ...x, avatar, presenter: true })); setPicking(false); };
 
   const voiced = () => Boolean(voiceName && voiceName !== 'off' && 'speechSynthesis' in window);
   const stop = () => {
@@ -185,7 +199,10 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
       const u = new SpeechSynthesisUtterance(spokenText(parts[k]));
       u.voice = voice;
       if (voice) u.lang = voice.lang;
-      u.rate = speechRate(project.pace);
+      // The presenter's voice style tunes the device voice.
+      const tune = voiceOf(project.avatar ?? readAvatar());
+      u.rate = Math.max(0.6, Math.min(1.6, speechRate(project.pace) * tune.rate));
+      u.pitch = tune.pitch;
       u.onend = () => { if (run === speechRun.current) window.setTimeout(() => say(k + 1), sentencePauseMs(project.pace)); };
       u.onerror = (e) => { if (e.error !== 'canceled' && e.error !== 'interrupted') say(k + 1); };
       utterance.current = u; // Browsers can lose the end event if nothing holds on to the sentence.
@@ -269,6 +286,7 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
         const decoded = await ac.decodeAudioData(await new Blob(chunks).arrayBuffer());
         void ac.close();
         voices.current.set(id, decoded);
+        envelopes.current.set(id, voiceEnvelope(decoded.getChannelData(0), decoded.sampleRate));
         bump((n) => n + 1);
       };
       r.start();
@@ -384,7 +402,7 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
             </div>
             <div className="row-wrap">
               <button className={`btn sm ${recording ? 'danger' : ''}`} onClick={() => void record()}>{recording ? <><Square size={13} /> Stop recording</> : <><Mic size={13} /> Record voice</>}</button>
-              {voices.current.has(scene.id) && <button className="btn sm" onClick={() => { voices.current.delete(scene.id); bump((n) => n + 1); }}><Trash2 size={13} /> Remove voice</button>}
+              {voices.current.has(scene.id) && <button className="btn sm" onClick={() => { voices.current.delete(scene.id); envelopes.current.delete(scene.id); bump((n) => n + 1); }}><Trash2 size={13} /> Remove voice</button>}
               <label className="btn sm"><ImagePlus size={13} /> Add image<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => addImage(e.target.files?.[0])} /></label>
             </div>
             <h3 className="side-h">Layout</h3>
@@ -409,11 +427,19 @@ export default function VideoStudio({ onClose }: { onClose: () => void }) {
           </label>
           <label className="param"><span>Speaking pace <b>{project.pace.toFixed(1)}</b></span><input type="range" min={1.6} max={3.4} step={0.1} value={project.pace} onChange={(e) => setProject((p) => ({ ...p, pace: Number(e.target.value) }))} /></label>
           <label className="switch solo"><input type="checkbox" checked={project.captions} onChange={(e) => setProject((p) => ({ ...p, captions: e.target.checked }))} /><i /><span>Captions</span></label>
-          <label className="switch solo"><input type="checkbox" checked={project.presenter} onChange={(e) => setProject((p) => ({ ...p, presenter: e.target.checked }))} /><i /><span>Animated presenter</span></label>
+          <label className="switch solo"><input type="checkbox" checked={project.presenter} onChange={(e) => setProject((p) => ({ ...p, presenter: e.target.checked }))} /><i /><span>Presenter</span></label>
+          {project.presenter && (
+            <div className="presenter-pick">
+              <AvatarCanvas choice={project.avatar ?? readAvatar()} width={52} live={playing} />
+              <span><b>{nameOf(project.avatar ?? readAvatar())}</b><small>{voiceOf(project.avatar ?? readAvatar()).label}</small></span>
+              <button className="btn sm" onClick={() => { stop(); setPicking(true); }}>Change</button>
+            </div>
+          )}
           <p className="hint">The exported MP4 includes captions, music, and voices you record. Read-aloud voices play only in this preview.</p>
           {!canExportVideo() && <p className="hint bad-text">MP4 export needs a current version of Chrome or Edge.</p>}
         </aside>
       </div>
+      {picking && <AvatarPicker value={project.avatar ?? readAvatar()} onSelect={choosePresenter} onClose={() => setPicking(false)} />}
     </div>
   );
 }

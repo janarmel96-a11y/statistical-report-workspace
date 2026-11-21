@@ -924,6 +924,37 @@ body:has(.present-ask) .present-captions { bottom: 136px; }
 .logo-swatches { display: inline-flex; gap: 4px; align-items: center; }
 .logo-swatches i { width: 18px; height: 18px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
 
+/* Presenters */
+.avatar-overlay { z-index: 140; }
+.avatar-modal { width: min(1040px, calc(100vw - 32px)); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.avatar-filters { display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 20px 10px; }
+.avatar-filters .chip-btn { display: inline-flex; align-items: center; gap: 5px; padding: 7px 16px; border-radius: 99px; font-weight: 600; }
+.avatar-filters .chip-btn.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.avatar-body { overflow: auto; display: grid; gap: 18px; }
+.avatar-section h3 { font-size: 15px; margin-bottom: 10px; }
+.avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
+.avatar-card { position: relative; display: grid; border-radius: 14px; overflow: hidden; background: var(--surface-2); border: 2px solid transparent; padding: 0; text-align: left; transition: transform .15s, border-color .15s, box-shadow .15s; }
+.avatar-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.avatar-card.on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.avatar-card canvas { width: 100% !important; height: auto !important; aspect-ratio: 4 / 3; display: block; }
+.avatar-check { position: absolute; top: 8px; left: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+.avatar-name { position: absolute; left: 0; right: 0; bottom: 0; display: grid; padding: 18px 10px 8px; color: #fff; background: linear-gradient(transparent, rgba(0, 0, 0, .62)); }
+.avatar-name b { font-size: 14px; } .avatar-name small { font-size: 11px; opacity: .88; }
+.avatar-card.add { aspect-ratio: 4 / 3; place-content: center; justify-items: center; gap: 4px; text-align: center; color: var(--ink-2); border: 2px dashed var(--line-2); padding: 10px; }
+.avatar-card.add b { color: var(--ink); }
+.avatar-card.add small { font-size: 12px; }
+.avatar-foot { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.avatar-foot canvas { border-radius: 50%; }
+.avatar-foot span { display: grid; margin-right: auto; } .avatar-foot small { color: var(--ink-2); font-size: 12px; }
+.presenter-pick { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--surface-2); }
+.presenter-pick canvas { border-radius: 50%; flex: none; }
+.presenter-pick span { display: grid; flex: 1; min-width: 0; } .presenter-pick small { color: var(--ink-2); font-size: 12px; }
+.avatar-bubble { position: fixed; z-index: 97; right: 22px; bottom: 76px; display: grid; justify-items: center; gap: 6px; padding: 0; background: none; animation: guide-in .5s cubic-bezier(.2, .7, .2, 1) both; }
+.avatar-bubble canvas { border-radius: 50%; box-shadow: 0 12px 34px rgba(0, 0, 0, .28), 0 0 0 4px var(--accent); }
+.avatar-bubble span { padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; color: var(--on-accent); background: var(--accent); }
+.avatar-bubble:hover canvas { box-shadow: 0 12px 34px rgba(0, 0, 0, .28), 0 0 0 4px var(--accent), 0 0 0 9px color-mix(in srgb, var(--accent) 25%, transparent); }
+@media (max-width: 640px) { .avatar-bubble { right: 10px; bottom: 120px; transform: scale(.7); transform-origin: bottom right; } }
+
 @media (max-width: 1099px) {
   .side { position: fixed; right: 0; top: 0; bottom: 0; z-index: 70; box-shadow: var(--shadow-lg); max-width: 100vw; }
 }
